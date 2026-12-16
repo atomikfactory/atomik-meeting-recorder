@@ -246,7 +246,10 @@ fn read_request(r: &mut impl Read) -> io::Result<Option<Vec<f32>>> {
     }
     let n = u32::from_le_bytes(len);
     if n > MAX_REQUEST_SAMPLES {
-        return Err(io::Error::new(io::ErrorKind::InvalidData, "request too large"));
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "request too large",
+        ));
     }
     read_f32s(r, n as usize).map(Some)
 }
@@ -274,16 +277,24 @@ fn read_response(r: &mut impl Read) -> io::Result<Response> {
     r.read_exact(&mut header)?;
     let n = u32::from_le_bytes([header[1], header[2], header[3], header[4]]);
     if n > MAX_RESPONSE_LEN {
-        return Err(io::Error::new(io::ErrorKind::InvalidData, "response too large"));
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "response too large",
+        ));
     }
     match header[0] {
         TAG_OK => Ok(Response::Embedding(read_f32s(r, n as usize)?)),
         TAG_ERR => {
             let mut bytes = vec![0u8; n as usize];
             r.read_exact(&mut bytes)?;
-            Ok(Response::Error(String::from_utf8_lossy(&bytes).into_owned()))
+            Ok(Response::Error(
+                String::from_utf8_lossy(&bytes).into_owned(),
+            ))
         }
-        _ => Err(io::Error::new(io::ErrorKind::InvalidData, "unknown response tag")),
+        _ => Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "unknown response tag",
+        )),
     }
 }
 
@@ -291,8 +302,10 @@ fn read_f32s(r: &mut impl Read, n: usize) -> io::Result<Vec<f32>> {
     let mut bytes = vec![0u8; n * 4];
     r.read_exact(&mut bytes)?;
     Ok(bytes
-        .chunks_exact(4)
-        .map(|c| f32::from_le_bytes([c[0], c[1], c[2], c[3]]))
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .map(|c| f32::from_le_bytes(*c))
         .collect())
 }
 
@@ -321,8 +334,12 @@ mod tests {
         write_embedding(&mut buf, &[1.0, 2.0]).unwrap();
         write_error(&mut buf, "Not enough audio").unwrap();
         let mut r = buf.as_slice();
-        assert!(matches!(read_response(&mut r).unwrap(), Response::Embedding(v) if v == vec![1.0, 2.0]));
-        assert!(matches!(read_response(&mut r).unwrap(), Response::Error(m) if m == "Not enough audio"));
+        assert!(
+            matches!(read_response(&mut r).unwrap(), Response::Embedding(v) if v == vec![1.0, 2.0])
+        );
+        assert!(
+            matches!(read_response(&mut r).unwrap(), Response::Error(m) if m == "Not enough audio")
+        );
         // A truncated stream (child died mid-write) is an error, not a value.
         assert!(read_response(&mut r).is_err());
     }

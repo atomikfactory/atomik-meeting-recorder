@@ -23,14 +23,15 @@ pub fn align_speakers(t: &Transcript, d: &DiarizationOutput) -> Result<Vec<Optio
     align_with_map(t, d).map(|(labels, _)| labels)
 }
 
+/// Per-turn displayed label numbers, plus which (source, raw cluster index)
+/// each displayed label number came from.
+type AlignmentWithMap = Result<(Vec<Option<u32>>, HashMap<(String, u32), u32>), String>;
+
 /// Same as `align_speakers`, plus which (source, raw cluster index) each
 /// displayed "Speaker N" label number came from. Labels are renumbered by
 /// first appearance, so they are NOT the raw cluster indexes stored in the
 /// diarization turns.
-pub fn align_with_map(
-    t: &Transcript,
-    d: &DiarizationOutput,
-) -> Result<(Vec<Option<u32>>, HashMap<(String, u32), u32>), String> {
+pub fn align_with_map(t: &Transcript, d: &DiarizationOutput) -> AlignmentWithMap {
     if t.recording_id != d.recording_id {
         return Err("Transcript and diarization recording IDs differ.".into());
     }

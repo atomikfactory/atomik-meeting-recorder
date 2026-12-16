@@ -410,7 +410,8 @@ fn merge_minor_speakers(turns: &mut [SpeakerTurn]) {
     for source in sources {
         let mut seconds: HashMap<u32, f64> = HashMap::new();
         for t in turns.iter().filter(|t| t.source_id == source) {
-            *seconds.entry(t.speaker).or_default() += t.end_ms.saturating_sub(t.start_ms) as f64 / 1000.0;
+            *seconds.entry(t.speaker).or_default() +=
+                t.end_ms.saturating_sub(t.start_ms) as f64 / 1000.0;
         }
         let total: f64 = seconds.values().sum();
         let is_minor = |speaker: u32| {
@@ -425,14 +426,15 @@ fn merge_minor_speakers(turns: &mut [SpeakerTurn]) {
         if majors.is_empty() {
             continue;
         }
-        for t in turns.iter_mut().filter(|t| t.source_id == source && is_minor(t.speaker)) {
+        for t in turns
+            .iter_mut()
+            .filter(|t| t.source_id == source && is_minor(t.speaker))
+        {
             let gap = |m: &(u64, u64, u32)| {
                 if m.1 <= t.start_ms {
                     t.start_ms - m.1
-                } else if m.0 >= t.end_ms {
-                    m.0 - t.end_ms
                 } else {
-                    0
+                    m.0.saturating_sub(t.end_ms)
                 }
             };
             if let Some(best) = majors.iter().min_by_key(|m| gap(m)) {

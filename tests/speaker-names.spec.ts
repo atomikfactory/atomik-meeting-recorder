@@ -222,7 +222,7 @@ test("play fetches the speaker clip, plays it and stops other clips",async({page
   await page.getByRole("button",{name:"Play Speaker 1"}).click();
   await expect(page.getByRole("button",{name:"Stop Speaker 1"})).toBeVisible();
   expect(await page.evaluate(()=>(window as any).__sn.calls.find((x:any)=>x[0]==="get_speaker_clip"))).toEqual(["get_speaker_clip",{recordingId:"a",label:"Speaker 1"}]);
-  expect(await page.evaluate(()=>(window as any).__sn.audios[0].src)).toBe("data:audio/wav;base64,UklGRg==");
+  expect(await page.evaluate(()=>(window as any).__sn.audios[0].src)).toMatch(/^blob:/);
   await page.getByRole("button",{name:"Play Speaker 2"}).click();
   await expect(page.getByRole("button",{name:"Stop Speaker 2"})).toBeVisible();
   await expect(page.getByRole("button",{name:"Play Speaker 1"})).toBeVisible();

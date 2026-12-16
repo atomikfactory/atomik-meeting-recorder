@@ -8,8 +8,8 @@ use crate::{
     speaker_alignment::align_speakers,
     transcription::{
         atomic_new, checksum, markdown_document_labeled, output_path, processing_guard,
-        read_checkpoint, recording_directory, recording_in_progress, reject_symlink, set_speaker_work_pending,
-        validate_transcript,
+        read_checkpoint, recording_directory, recording_in_progress, reject_symlink,
+        set_speaker_work_pending, validate_transcript,
     },
     transcription_engine::hash_model,
     transcription_store::TranscriptionStore,
