@@ -65,6 +65,19 @@ static PROCESSING_GUARD: OnceLock<Mutex<()>> = OnceLock::new();
 pub(crate) fn processing_guard() -> &'static Mutex<()> {
     PROCESSING_GUARD.get_or_init(|| Mutex::new(()))
 }
+static SPEAKER_WORK_PENDING: AtomicBool = AtomicBool::new(false);
+
+/// True while speaker identification has queued jobs. Long-running, lower
+/// priority workers (summaries, audio compression) check this before taking
+/// the shared processing guard so they cannot starve speaker identification:
+/// a single multi-minute Ollama call (or a retry loop) used to keep the guard
+/// busy and leave every new meeting stuck at "queued" forever.
+pub(crate) fn speaker_work_pending() -> bool {
+    SPEAKER_WORK_PENDING.load(Ordering::Acquire)
+}
+pub(crate) fn set_speaker_work_pending(pending: bool) {
+    SPEAKER_WORK_PENDING.store(pending, Ordering::Release);
+}
 static RECORDING_IN_PROGRESS: AtomicBool = AtomicBool::new(false);
 
 /// True while a live recording owns the machine. The recording engine is the

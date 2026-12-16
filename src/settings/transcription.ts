@@ -2,8 +2,9 @@ import { invoke, preview } from "../api";
 import { notice } from "../ui/notice";
 import { store } from "../store";
 import type { Model, TranscriptionState } from "../types";
-import { escapeHtml, setTextIfChanged } from "../util/escape";
+import { setTextIfChanged } from "../util/escape";
 import { updateRecordingUI } from "../views/library";
+import { updateProcessingPanel } from "../views/processingPanel";
 
 export function transcriptionJob(id: string) {
   return store.transcriptionState.jobs.find((job) => job.recording_id === id);
@@ -33,10 +34,7 @@ export function updateTranscriptionUI() {
   });
   setTextIfChanged(document.querySelector("#model-select-warning"), imported.includes(store.settings.whisper_model)
     ? "" : `${store.settings.whisper_model} is not imported yet; jobs will wait until you import it or pick an imported size.`);
-  const jobs = document.querySelector<HTMLElement>("#transcription-jobs");
-  const content = `${store.transcriptionState.inhibited ? "<p>Local transcription is temporarily inhibited.</p>" : ""}${store.transcriptionState.error ? `<p class="recording-error" role="alert">${escapeHtml(store.transcriptionState.error)}</p>` : ""}` +
-    (store.transcriptionState.jobs.slice(0, 25).map(job => `<div><b>${escapeHtml(job.status.replaceAll("_", " "))}</b> <small>Recording ${escapeHtml(job.recording_id.slice(0, 8))}</small>${job.status === "transcribing" ? ` <span>${Math.round(job.progress)}%</span>` : ""}${job.error ? `<small>${escapeHtml(job.error)}</small>` : ""}</div>`).join("") || "<small>No recordings are queued.</small>");
-  if (jobs && jobs.innerHTML !== content) jobs.innerHTML = content;
+  updateProcessingPanel();
   updateRecordingUI();
 }
 

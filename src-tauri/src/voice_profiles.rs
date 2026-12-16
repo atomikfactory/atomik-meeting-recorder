@@ -53,6 +53,9 @@ const CLIP_SAMPLE_RATE: u32 = 16_000;
 /// diarization worker's own clustering: this extracts one embedding per
 /// caller-chosen span of audio (a diarized turn), for building/matching
 /// voice profiles, which is a separate concern from segmentation+clustering.
+///
+/// Runs native code in-process: the app uses it only inside the
+/// `--embedding-worker` child (see `embedding_worker.rs`), never directly.
 pub struct SherpaEmbeddingExtractor {
     extractor: sherpa_onnx::SpeakerEmbeddingExtractor,
     model_hash: String,
@@ -82,7 +85,7 @@ impl EmbeddingExtractor for SherpaEmbeddingExtractor {
             .extractor
             .create_stream()
             .ok_or("Could not create a voice embedding stream.")?;
-        stream.accept_waveform(16_000, samples);
+        stream.accept_waveform(16_000, embedding_window(samples));
         stream.input_finished();
         if !self.extractor.is_ready(&stream) {
             return Err("Not enough audio to compute a voice embedding.".into());
@@ -91,6 +94,21 @@ impl EmbeddingExtractor for SherpaEmbeddingExtractor {
             .compute(&stream)
             .ok_or_else(|| "Could not compute a voice embedding.".to_string())
     }
+}
+
+/// Longest stretch of one turn fed to the embedding model. Meetings produce
+/// turns of several minutes; a speaker's voice is fully characterised well
+/// within this, and bounding the input bounds the native model's memory.
+pub const MAX_EMBEDDING_SECONDS: usize = 30;
+
+/// The centred `MAX_EMBEDDING_SECONDS` of `samples` (16 kHz), or all of it.
+pub fn embedding_window(samples: &[f32]) -> &[f32] {
+    let max = MAX_EMBEDDING_SECONDS * 16_000;
+    if samples.len() <= max {
+        return samples;
+    }
+    let start = (samples.len() - max) / 2;
+    &samples[start..start + max]
 }
 
 pub trait EmbeddingExtractor: Send + Sync {
@@ -761,7 +779,7 @@ pub fn load_speaker_samples(
     turns: &[crate::diarization_types::SpeakerTurn],
 ) -> Result<Vec<SpeakerSamples>, String> {
     use crate::transcription_engine::{load_wav_16k_mono, validated_recording_tracks};
-    const MAX_SOURCE_SECONDS: u64 = 30 * 60;
+    const MAX_SOURCE_SECONDS: u64 = 3 * 60 * 60;
     let tracks = validated_recording_tracks(recording, recordings_root, extra_roots)?;
     let mut by_source: std::collections::HashMap<String, Vec<f32>> =
         std::collections::HashMap::new();
@@ -1148,6 +1166,15 @@ mod tests {
         assert_eq!(matches[0].profile_id, alice.id);
     }
 
+    #[test]
+    fn embedding_window_keeps_short_turns_and_centres_long_ones() {
+        let short = vec![0.0f32; 16_000 * 5];
+        assert_eq!(embedding_window(&short).len(), short.len());
+        let long: Vec<f32> = (0..16_000 * 100).map(|i| i as f32).collect();
+        let w = embedding_window(&long);
+        assert_eq!(w.len(), MAX_EMBEDDING_SECONDS * 16_000);
+        assert_eq!(w[0], (16_000 * 35) as f32);
+    }
     #[test]
     fn speaker_centroid_refuses_too_little_speech() {
         let extractor = FakeExtractor {

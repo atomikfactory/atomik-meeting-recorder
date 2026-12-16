@@ -38,7 +38,7 @@ use crate::{
     recording::Recording,
     recording_paths::resolved_recording_directory,
     recording_store::RecordingStore,
-    transcription::{processing_guard, recording_in_progress},
+    transcription::{processing_guard, recording_in_progress, speaker_work_pending},
     transcription_store::TranscriptionStore,
 };
 use serde::Serialize;
@@ -141,7 +141,7 @@ impl CompressionService {
                         }
                         while !c.load(Ordering::Acquire) {
                             let result = settings_reader().and_then(|settings| {
-                                if settings.enabled && !recording_in_progress() {
+                                if settings.enabled && !recording_in_progress() && !speaker_work_pending() {
                                     let _guard = processing_guard()
                                         .lock()
                                         .map_err(|_| "Processing guard failed.".to_string())?;

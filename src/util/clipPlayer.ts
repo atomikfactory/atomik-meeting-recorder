@@ -2,9 +2,25 @@
 // saved voice-profile sample). Only one clip plays at a time: starting a new
 // one stops the previous, and playing the active clip again stops it.
 // Clips arrive as base64 WAV and are played through an `Audio` element with a
-// data: URL, so nothing is written to disk.
+// blob: URL (the CSP allows `media-src blob:` but not data:), so nothing is
+// written to disk.
 
 let audio: HTMLAudioElement | null = null;
+let audioUrl: string | null = null;
+
+function releaseUrl() {
+  if (audioUrl) {
+    URL.revokeObjectURL(audioUrl);
+    audioUrl = null;
+  }
+}
+
+function wavBlobUrl(base64Wav: string): string {
+  const binary = atob(base64Wav);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+  return URL.createObjectURL(new Blob([bytes], { type: "audio/wav" }));
+}
 let activeKey: string | null = null;
 const listeners = new Set<() => void>();
 
@@ -29,6 +45,7 @@ export function stopClip() {
     audio.pause();
     audio = null;
   }
+  releaseUrl();
   if (activeKey !== null) {
     activeKey = null;
     notify();
@@ -38,11 +55,13 @@ export function stopClip() {
 /// Plays `base64Wav` under `key`. Rejects if the browser cannot play it.
 export async function playClip(key: string, base64Wav: string): Promise<void> {
   stopClip();
-  const next = new Audio(`data:audio/wav;base64,${base64Wav}`);
+  audioUrl = wavBlobUrl(base64Wav);
+  const next = new Audio(audioUrl);
   audio = next;
   activeKey = key;
   const finish = () => {
     if (audio === next) {
+      releaseUrl();
       audio = null;
       activeKey = null;
       notify();

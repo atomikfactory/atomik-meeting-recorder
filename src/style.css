@@ -675,3 +675,22 @@ body.is-recording .hero,body.is-recording .capabilities{display:none}body.is-rec
 .voice-merge .secondary { padding: 6px 11px; font-size: 12px; }
 .voice-merge > small { flex-basis: 100%; color: #a1382c; }
 .voice-profile-details [role="alert"] { color: #a1382c; }
+
+.transcription-panel .proc-scroll { max-height:190px; overflow-y:auto; display:grid; gap:4px; padding-right:4px; }
+.proc-meeting { border:1px solid #e3dccb; border-radius:8px; padding:3px 8px; background:rgba(255,255,255,.4); }
+.proc-meeting.failed { border-color:#d9a79f; }
+.proc-meeting summary { cursor:pointer; font-size:12px; font-weight:600; padding:2px 0; overflow-wrap:anywhere; }
+.proc-meeting ul { list-style:none; margin:2px 0 4px; padding:0; display:grid; gap:2px; }
+.proc-meeting .step { display:grid; grid-template-columns:16px 82px 1fr; gap:6px; font-size:12px; align-items:baseline; }
+.proc-meeting .step-detail { overflow-wrap:anywhere; color:#62716b; }
+.proc-meeting .step-done .step-icon { color:#2e7d5b; }
+.proc-meeting .step-running .step-icon { color:#b7791f; }
+.proc-meeting .step-failed .step-icon,.proc-meeting .step-failed .step-detail { color:#a04e43; }
+.proc-meeting .step-off { opacity:.55; }
+/* Meeting card actions: simple wrapping rows at natural button width (the old
+   3-column grid squeezed long labels into overlapping, tall buttons). */
+.rec-actions { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.rec-group { display: contents; }
+.rec-group:empty { display: none; }
+.rec-actions button, .rec-manage button { white-space: nowrap; }
+.rec-manage { justify-content: flex-start; padding-top: 6px; border-top: 1px solid #ece6d8; }

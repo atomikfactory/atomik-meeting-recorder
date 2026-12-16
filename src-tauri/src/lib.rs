@@ -29,6 +29,7 @@ mod diarization_store;
 mod diarization_types;
 mod echo_cancel;
 mod echo_dedup;
+mod embedding_worker;
 #[cfg(test)]
 mod flac_transcription_parity_tests;
 mod hotkey;
@@ -123,6 +124,11 @@ pub fn run_diarization_worker(
     result: &std::path::Path,
 ) -> Result<(), String> {
     diarization_engine::run_worker(request, result)
+}
+
+/// See `main.rs`: invoked as `meeting-recorder --embedding-worker <model>`.
+pub fn run_embedding_worker(model: &std::path::Path) -> i32 {
+    embedding_worker::run_worker(model)
 }
 
 /// See `main.rs`: invoked as `meeting-recorder --native-messaging-host`.
@@ -1185,7 +1191,7 @@ fn remember_voice(
     let (recording, registry, checkpoint) = load_speaker_checkpoint(root, extra, recording_id)?;
     let (model_path, model_hash) = diarization::registered_model(root, &registry, "embedding")?
         .ok_or("Choose a local speaker embedding model in Settings first.")?;
-    let extractor = voice_profiles::SherpaEmbeddingExtractor::create(
+    let extractor = embedding_worker::WorkerEmbeddingExtractor::create(
         std::path::Path::new(&model_path),
         &model_hash,
     )?;
@@ -1217,6 +1223,24 @@ fn remember_voice(
         recording.meeting_title.as_deref(),
     );
     Ok(())
+}
+
+/// Explains *why* there is no speaker checkpoint yet, from the job's real
+/// state, instead of a generic message that gives no way forward.
+fn speaker_pending_message(root: &std::path::Path, recording_id: &str) -> String {
+    let job = diarization_store::DiarizationStore::open(&root.join("diarization.sqlite3"))
+        .ok()
+        .and_then(|store| store.get(recording_id).ok().flatten());
+    match job.as_ref().map(|j| j.status.as_str()) {
+        Some("queued") => "Speaker identification is queued and will start automatically. It waits while a meeting is being recorded or another background job (such as a summary) is running.".into(),
+        Some("diarizing") => "Speaker identification is still running for this recording. Try again when it finishes.".into(),
+        Some("waiting_models") => "Speaker identification is waiting for the local speaker models. Choose them in Settings.".into(),
+        Some("failed") => format!(
+            "Speaker identification failed: {}. Use \"Retry speaker identification\".",
+            job.and_then(|j| j.error).unwrap_or_else(|| "unknown error".into())
+        ),
+        _ => "Speaker identification has not completed for this recording yet.".into(),
+    }
 }
 
 /// Loads a recording plus its completed speaker-identification checkpoint
@@ -1253,7 +1277,7 @@ fn load_speaker_checkpoint(
     let transcript: transcription_types::Transcript =
         serde_json::from_slice(&bytes).map_err(app_error)?;
     let checkpoint = diarization::read_completed_checkpoint(root, extra, &recording, &transcript)
-        .ok_or("Speaker identification has not completed for this recording yet.")?;
+        .ok_or_else(|| speaker_pending_message(root, recording_id))?;
     Ok((recording, registry, checkpoint))
 }
 
@@ -1548,11 +1572,11 @@ async fn reidentify_speakers(
             serde_json::from_slice(&bytes).map_err(app_error)?;
         let checkpoint =
             diarization::read_completed_checkpoint(&root, &extra, &recording, &transcript)
-                .ok_or("Speaker identification has not completed for this recording yet.")?;
+                .ok_or_else(|| speaker_pending_message(&root, &recording_id))?;
         let (model_path, model_hash) =
             diarization::registered_model(&root, &registry, "embedding")?
                 .ok_or("Choose a local speaker embedding model in Settings first.")?;
-        let extractor = voice_profiles::SherpaEmbeddingExtractor::create(
+        let extractor = embedding_worker::WorkerEmbeddingExtractor::create(
             std::path::Path::new(&model_path),
             &model_hash,
         )?;

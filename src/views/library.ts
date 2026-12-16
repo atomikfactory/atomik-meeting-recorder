@@ -7,6 +7,7 @@ import { escapeAttr, escapeHtml, setTextIfChanged } from "../util/escape";
 import { levelDb, recordingDuration, recordingSources, sourceSummary } from "../util/format";
 import { refreshDeviceSection } from "../settings/audio";
 import { transcriptionJob, refreshTranscriptionState } from "../settings/transcription";
+import { updateProcessingPanel } from "./processingPanel";
 import { diarizationSummary, refreshDiarizationState } from "../settings/speakers";
 import { summaryJob, summarySummary } from "../settings/summary";
 import { appflowyJob, appflowySummary, openAppFlowyUrl } from "../settings/appflowy";
@@ -209,6 +210,7 @@ export function recentRecordings() {
 }
 
 export function updateRecordingUI() {
+  updateProcessingPanel();
   const active = store.recordingState.active;
   const live = store.recordingState.status === "recording" && Boolean(active);
   const status = document.querySelector<HTMLElement>("#recording-status");

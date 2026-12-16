@@ -1,6 +1,11 @@
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 use std::{fs, path::Path, sync::Mutex};
+
+/// Starts of one speaker job after which startup recovery stops retrying it.
+pub const MAX_ATTEMPTS: i64 = 3;
+const RECOVERY_GAVE_UP: &str =
+    "Speaker identification stopped unexpectedly several times on this recording; skipped. Use Retry to try again.";
 #[derive(Serialize, Deserialize, Clone, Debug, Eq, PartialEq)]
 pub struct ModelPair {
     pub segmentation_path: String,
@@ -71,15 +76,23 @@ impl DiarizationStore {
             }
         }
     }
+    /// Requeues jobs left `diarizing` by a previous run. A job that has
+    /// already been started `MAX_ATTEMPTS` times without finishing most likely
+    /// took the app down with it each time; it is failed instead, so one bad
+    /// recording cannot turn into a crash on every launch. The user can still
+    /// retry it explicitly.
     pub fn recover(&self) -> Result<(), String> {
-        self.c
-            .lock()
-            .map_err(|_| "store lock")?
-            .execute(
-                "UPDATE speaker_jobs SET status='queued',progress=0 WHERE status='diarizing'",
-                [],
-            )
-            .map_err(|e| e.to_string())?;
+        let c = self.c.lock().map_err(|_| "store lock")?;
+        c.execute(
+            "UPDATE speaker_jobs SET status='failed',progress=0,error=?2 WHERE status='diarizing' AND attempts>=?1",
+            params![MAX_ATTEMPTS, RECOVERY_GAVE_UP],
+        )
+        .map_err(|e| e.to_string())?;
+        c.execute(
+            "UPDATE speaker_jobs SET status='queued',progress=0 WHERE status='diarizing'",
+            [],
+        )
+        .map_err(|e| e.to_string())?;
         Ok(())
     }
     pub fn wake_waiting(&self) -> Result<(), String> {
@@ -232,6 +245,22 @@ mod tests {
         assert_eq!(j.status, "queued");
         assert_eq!(j.models, Some(pair()));
         assert_eq!(j.attempts, 1);
+    }
+    #[test]
+    fn recovery_fails_a_job_that_keeps_dying_instead_of_requeueing_it() {
+        let s = store();
+        s.enqueue(&id(), &hash()).unwrap();
+        for _ in 0..MAX_ATTEMPTS {
+            assert!(s.claim(&id(), &pair()).unwrap());
+            s.recover().unwrap();
+        }
+        let j = s.get(&id()).unwrap().unwrap();
+        assert_eq!(j.status, "failed");
+        assert_eq!(j.attempts, MAX_ATTEMPTS as u32);
+        assert!(j.error.unwrap().contains("Retry"));
+        // An explicit retry still works.
+        s.retry(&id()).unwrap();
+        assert_eq!(s.get(&id()).unwrap().unwrap().status, "queued");
     }
     #[test]
     fn completed_is_immutable_and_retry_noop() {
