@@ -411,6 +411,7 @@ impl MeetingDetector for NativeDetectorAdapter {
                 meeting: Some(observation.platform.provider_key().to_string()),
                 detail,
                 error: None,
+                sustaining: Vec::new(),
             };
         }
         let s = NativeDetectorTrait::sample(&mut self.0);
@@ -420,6 +421,7 @@ impl MeetingDetector for NativeDetectorAdapter {
                 meeting: s.meeting,
                 detail: s.detail,
                 error: s.error,
+                sustaining: s.sustaining,
             };
         }
         if self.1.has_ever_connected() {
@@ -428,6 +430,7 @@ impl MeetingDetector for NativeDetectorAdapter {
                 meeting: None,
                 detail: "No supported meeting hint from the browser extension.".into(),
                 error: None,
+                sustaining: Vec::new(),
             };
         }
         SignalSnapshot {
@@ -435,6 +438,7 @@ impl MeetingDetector for NativeDetectorAdapter {
             meeting: s.meeting,
             detail: s.detail,
             error: s.error,
+            sustaining: s.sustaining,
         }
     }
 }
@@ -2910,6 +2914,7 @@ mod tests {
                 meeting: self.0.meeting.clone(),
                 detail: self.0.detail.clone(),
                 error: self.0.error.clone(),
+                sustaining: self.0.sustaining.clone(),
             }
         }
     }
@@ -2919,6 +2924,7 @@ mod tests {
             meeting: None,
             detail: "Native meeting detection is currently supported only on Windows.".into(),
             error: None,
+            sustaining: Vec::new(),
         })
     }
 
@@ -2955,6 +2961,7 @@ mod tests {
                         meeting: Some(o.platform.provider_key().into()),
                         detail: "unused".into(),
                         error: None,
+                        sustaining: Vec::new(),
                     };
                 }
                 let s = NativeDetectorTrait::sample(&mut self.0);
@@ -2964,6 +2971,7 @@ mod tests {
                         meeting: s.meeting,
                         detail: s.detail,
                         error: s.error,
+                        sustaining: s.sustaining,
                     };
                 }
                 if self.1.has_ever_connected() {
@@ -2972,6 +2980,7 @@ mod tests {
                         meeting: None,
                         detail: "No supported meeting hint from the browser extension.".into(),
                         error: None,
+                        sustaining: Vec::new(),
                     };
                 }
                 SignalSnapshot {
@@ -2979,6 +2988,7 @@ mod tests {
                     meeting: s.meeting,
                     detail: s.detail,
                     error: s.error,
+                    sustaining: s.sustaining,
                 }
             }
         }

@@ -137,6 +137,7 @@ fn yes() -> SignalSnapshot {
         meeting: Some("zoom".into()),
         detail: "Zoom".into(),
         error: None,
+        sustaining: Vec::new(),
     }
 }
 fn no() -> SignalSnapshot {
@@ -145,6 +146,7 @@ fn no() -> SignalSnapshot {
         meeting: None,
         detail: "none".into(),
         error: None,
+        sustaining: Vec::new(),
     }
 }
 fn bad() -> SignalSnapshot {
@@ -153,6 +155,7 @@ fn bad() -> SignalSnapshot {
         meeting: None,
         detail: "bad".into(),
         error: Some("bad".into()),
+        sustaining: Vec::new(),
     }
 }
 fn set() -> Result<DetectionSettings, String> {
@@ -447,6 +450,7 @@ fn browser_meeting() -> SignalSnapshot {
         meeting: Some("browser_meet".into()),
         detail: "The browser extension reports an active meet call: \"Standup\".".into(),
         error: None,
+        sustaining: Vec::new(),
     }
 }
 fn browser_no_meeting() -> SignalSnapshot {
@@ -455,6 +459,7 @@ fn browser_no_meeting() -> SignalSnapshot {
         meeting: None,
         detail: "No supported meeting hint from the browser extension.".into(),
         error: None,
+        sustaining: Vec::new(),
     }
 }
 #[test]
@@ -505,4 +510,140 @@ fn browser_signal_ending_starts_end_grace_then_stops() {
         1,
         "recording stops once end grace elapses"
     );
+}
+
+fn chrome_meet() -> SignalSnapshot {
+    SignalSnapshot {
+        supported: true,
+        meeting: Some("google_meet_chrome".into()),
+        detail: "Chrome Meet".into(),
+        ..Default::default()
+    }
+}
+fn mic_only(provider: &str) -> SignalSnapshot {
+    SignalSnapshot {
+        supported: true,
+        meeting: None,
+        detail: "browser mic, no Meet title".into(),
+        sustaining: vec![provider.into()],
+        ..Default::default()
+    }
+}
+fn start_chrome_meet(c: &mut Core, r: &Fake) {
+    c.step(Duration::from_secs(0), chrome_meet(), set(), r);
+    c.step(Duration::from_secs(2), chrome_meet(), set(), r);
+    let id = c.state.approval_id.clone().unwrap();
+    c.approve(&id).unwrap();
+    c.step(Duration::from_secs(3), chrome_meet(), set(), r);
+    assert_eq!(*r.starts.lock().unwrap(), 1);
+}
+
+#[test]
+fn switching_away_from_the_meet_tab_keeps_recording_while_the_browser_mic_is_active() {
+    let r = Fake::default();
+    let mut c = Core::new(&path("sustain-tab-switch"), false);
+    start_chrome_meet(&mut c, &r);
+    // Well past the 5s end grace with only the weaker signal.
+    for t in 4..=20 {
+        c.step(
+            Duration::from_secs(t),
+            mic_only("google_meet_chrome"),
+            set(),
+            &r,
+        );
+        assert_eq!(c.state.phase, "recording");
+    }
+    assert_eq!(
+        *r.stops.lock().unwrap(),
+        0,
+        "tab switch must not end the recording"
+    );
+    // Back on the Meet tab, then the call really ends (mic released).
+    c.step(Duration::from_secs(21), chrome_meet(), set(), &r);
+    c.step(Duration::from_secs(22), no(), set(), &r);
+    assert_eq!(c.state.phase, "grace");
+    c.step(Duration::from_secs(27), no(), set(), &r);
+    assert_eq!(
+        *r.stops.lock().unwrap(),
+        1,
+        "mic release still ends it after grace"
+    );
+}
+
+#[test]
+fn sustaining_grace_restarts_from_when_the_mic_is_released() {
+    let r = Fake::default();
+    let mut c = Core::new(&path("sustain-grace-restart"), false);
+    start_chrome_meet(&mut c, &r);
+    c.step(Duration::from_secs(4), no(), set(), &r);
+    c.step(Duration::from_secs(5), no(), set(), &r);
+    c.step(
+        Duration::from_secs(6),
+        mic_only("google_meet_chrome"),
+        set(),
+        &r,
+    );
+    c.step(Duration::from_secs(7), no(), set(), &r);
+    c.step(Duration::from_secs(10), no(), set(), &r);
+    assert_eq!(
+        *r.stops.lock().unwrap(),
+        0,
+        "grace is measured from the last evidence"
+    );
+    c.step(Duration::from_secs(12), no(), set(), &r);
+    assert_eq!(*r.stops.lock().unwrap(), 1);
+}
+
+#[test]
+fn sustaining_signal_never_prompts_or_starts() {
+    let r = Fake::default();
+    let mut c = Core::new(&path("sustain-never-starts"), false);
+    for t in 0..=20 {
+        assert!(!c.step(
+            Duration::from_secs(t),
+            mic_only("google_meet_chrome"),
+            set(),
+            &r
+        ));
+    }
+    assert!(c.state.approval_id.is_none());
+    assert_eq!(*r.starts.lock().unwrap(), 0);
+}
+
+#[test]
+fn sustaining_signal_for_another_browser_does_not_keep_recording() {
+    let r = Fake::default();
+    let mut c = Core::new(&path("sustain-other-provider"), false);
+    start_chrome_meet(&mut c, &r);
+    c.step(
+        Duration::from_secs(4),
+        mic_only("google_meet_firefox"),
+        set(),
+        &r,
+    );
+    assert_eq!(c.state.phase, "grace");
+    c.step(
+        Duration::from_secs(9),
+        mic_only("google_meet_firefox"),
+        set(),
+        &r,
+    );
+    assert_eq!(*r.stops.lock().unwrap(), 1);
+}
+
+#[test]
+fn sustaining_signal_does_not_hold_a_manual_recording_or_unlatch() {
+    let r = Fake::default();
+    let mut c = Core::new(&path("sustain-manual"), false);
+    c.manual_start(&r).unwrap();
+    for t in 0..=10 {
+        c.step(
+            Duration::from_secs(t),
+            mic_only("google_meet_chrome"),
+            set(),
+            &r,
+        );
+    }
+    assert_eq!(c.state.phase, "recording");
+    assert_eq!(*r.stops.lock().unwrap(), 0);
 }

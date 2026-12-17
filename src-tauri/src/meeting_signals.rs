@@ -13,6 +13,12 @@ pub struct SignalSnapshot {
     pub detail: String,
     /// `Some` means the observation is incomplete and must not be treated as absence.
     pub error: Option<String>,
+    /// Provider keys whose call may still be in progress on weaker evidence:
+    /// the browser still holds an active microphone session, but no Google
+    /// Meet window title is showing (another tab is in front, for example).
+    /// This can never start or prompt for a recording; it only keeps one that
+    /// detection already started for the same provider from ending.
+    pub sustaining: Vec<String>,
 }
 
 pub trait MeetingDetector {
@@ -79,6 +85,7 @@ fn unsupported() -> SignalSnapshot {
         meeting: None,
         detail: "Native meeting detection is currently supported only on Windows.".into(),
         error: None,
+        sustaining: Vec::new(),
     }
 }
 
@@ -89,6 +96,7 @@ fn unknown(message: impl Into<String>) -> SignalSnapshot {
         meeting: None,
         detail: "Native meeting detection could not complete this sample.".into(),
         error: Some(message.into()),
+        sustaining: Vec::new(),
     }
 }
 
@@ -144,6 +152,7 @@ fn classify(processes: &[ProcessObservation]) -> SignalSnapshot {
             meeting: Some("slack".into()),
             detail: "An active microphone session is attributed to Slack.".into(),
             error: None,
+            sustaining: Vec::new(),
         };
     }
     if processes
@@ -157,6 +166,7 @@ fn classify(processes: &[ProcessObservation]) -> SignalSnapshot {
                 "An active Chrome microphone session coincides with a visible Google Meet window."
                     .into(),
             error: None,
+            sustaining: Vec::new(),
         };
     }
     if processes
@@ -170,13 +180,23 @@ fn classify(processes: &[ProcessObservation]) -> SignalSnapshot {
                 "An active Firefox microphone session coincides with a visible Google Meet window."
                     .into(),
             error: None,
+            sustaining: Vec::new(),
         };
     }
+    let sustaining = [
+        ("chrome.exe", "google_meet_chrome"),
+        ("firefox.exe", "google_meet_firefox"),
+    ]
+    .into_iter()
+    .filter(|(executable, _)| processes.iter().any(|p| p.executable == *executable))
+    .map(|(_, provider)| provider.to_string())
+    .collect();
     SignalSnapshot {
         supported: true,
         meeting: None,
         detail: "No supported meeting hint is currently visible.".into(),
         error: None,
+        sustaining,
     }
 }
 
@@ -375,6 +395,12 @@ mod tests {
             has_meet_window: false,
         }];
         assert_eq!(classify(&browser_only).meeting, None);
+        assert_eq!(
+            classify(&browser_only).sustaining,
+            vec!["google_meet_chrome".to_string()],
+            "a browser mic without a Meet title only sustains an existing recording"
+        );
+        assert!(classify(&[]).sustaining.is_empty());
         let meet = [ProcessObservation {
             executable: "firefox.exe".into(),
             has_meet_window: true,

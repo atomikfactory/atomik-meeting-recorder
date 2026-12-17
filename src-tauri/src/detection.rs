@@ -18,6 +18,10 @@ pub struct SignalSnapshot {
     pub meeting: Option<String>,
     pub detail: String,
     pub error: Option<String>,
+    /// Weaker per-provider evidence that a call is still going (see
+    /// `meeting_signals::SignalSnapshot::sustaining`). Never starts or prompts;
+    /// only keeps a recording this detector started for that provider alive.
+    pub sustaining: Vec<String>,
 }
 pub trait MeetingDetector: Send {
     fn sample(&mut self) -> SignalSnapshot;
@@ -109,6 +113,8 @@ struct Core {
     persisted_latch: bool,
     latched: bool,
     owned_id: Option<String>,
+    /// Provider whose approved meeting `owned_id` is recording.
+    owned_provider: Option<String>,
     operation_error: Option<String>,
     provider: Option<String>,
     present_since: Option<Duration>,
@@ -141,6 +147,7 @@ impl Core {
             persisted_latch: latched,
             latched,
             owned_id: None,
+            owned_provider: None,
             operation_error: None,
             provider: None,
             present_since: None,
@@ -366,6 +373,7 @@ impl Core {
                     match recorder.start() {
                         Ok(id) => {
                             self.owned_id = Some(id);
+                            self.owned_provider = self.provider.clone();
                             self.operation_error = None;
                             self.phase(
                                 "recording",
@@ -400,6 +408,22 @@ impl Core {
             let remaining = configured.start.saturating_sub(elapsed);
             self.state.seconds_remaining =
                 Some(remaining.as_secs() + u64::from(remaining.subsec_nanos() > 0));
+            return false;
+        }
+        if self.owned_id.is_some()
+            && self
+                .owned_provider
+                .as_ref()
+                .is_some_and(|owned| sample.sustaining.contains(owned))
+        {
+            // The meeting window is not in front, but the same browser still
+            // holds the microphone: the call is most likely still going (the
+            // user switched tabs), so keep recording and do not run end grace.
+            self.absent_since = None;
+            self.phase(
+                "recording",
+                "Recording this approved meeting. The meeting window is not in front, but the browser is still using the microphone.",
+            );
             return false;
         }
         self.cancel_request();
