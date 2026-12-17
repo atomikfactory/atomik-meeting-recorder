@@ -20,6 +20,18 @@ const MIN_COVERAGE_SHARE: u64 = 50;
 const LOW_CONFIDENCE_REJECT: f32 = 0.3;
 
 pub fn align_speakers(t: &Transcript, d: &DiarizationOutput) -> Result<Vec<Option<u32>>, String> {
+    align_with_map(t, d).map(|(labels, _)| labels)
+}
+
+/// Per-turn displayed label numbers, plus which (source, raw cluster index)
+/// each displayed label number came from.
+type AlignmentWithMap = Result<(Vec<Option<u32>>, HashMap<(String, u32), u32>), String>;
+
+/// Same as `align_speakers`, plus which (source, raw cluster index) each
+/// displayed "Speaker N" label number came from. Labels are renumbered by
+/// first appearance, so they are NOT the raw cluster indexes stored in the
+/// diarization turns.
+pub fn align_with_map(t: &Transcript, d: &DiarizationOutput) -> AlignmentWithMap {
     if t.recording_id != d.recording_id {
         return Err("Transcript and diarization recording IDs differ.".into());
     }
@@ -81,10 +93,11 @@ pub fn align_speakers(t: &Transcript, d: &DiarizationOutput) -> Result<Vec<Optio
         let next = map.len() as u32 + 1;
         map.entry((s, p)).or_insert(next);
     }
-    Ok(raw
+    let labels = raw
         .into_iter()
         .map(|x| x.map(|(s, p, _)| map[&(s, p)]))
-        .collect())
+        .collect();
+    Ok((labels, map))
 }
 
 /// Total milliseconds covered by `v` (a speaker's overlap intervals with one

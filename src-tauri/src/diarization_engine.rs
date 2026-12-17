@@ -29,8 +29,10 @@ use std::{
 };
 use uuid::Uuid;
 
-const MAX_SOURCE_SECONDS: u64 = 30 * 60;
-const CHILD_TIMEOUT: Duration = Duration::from_secs(35 * 60);
+// Real meetings regularly run past an hour; the old 30 minute cap made every
+// long meeting fail. 3 h of 16 kHz f32 audio is ~690 MB in the worker process.
+const MAX_SOURCE_SECONDS: u64 = 3 * 60 * 60;
+const CHILD_TIMEOUT: Duration = Duration::from_secs(2 * 60 * 60);
 const MAX_RESULT_BYTES: u64 = 2 * 1024 * 1024;
 const CHILD_EXIT_PARENT_GONE: i32 = 73;
 
@@ -103,7 +105,18 @@ impl DiarizationEngine for LocalDiarizationEngine {
         };
         if !status.success() {
             cleanup(&request_path, &result_path);
-            return Err("Local diarization worker failed; no result was applied.".into());
+            // The worker only ever prints its own fixed error text (never audio
+            // or transcript content), so it is safe to show to the user.
+            let mut reason = String::new();
+            if let Some(mut stderr) = child.stderr.take() {
+                let _ = stderr.by_ref().take(512).read_to_string(&mut reason);
+            }
+            let reason = reason.trim();
+            return Err(if reason.is_empty() {
+                "Local diarization worker failed; no result was applied.".into()
+            } else {
+                format!("Local diarization worker failed: {reason}")
+            });
         }
         let output = read_output(&result_path, request);
         cleanup(&request_path, &result_path);
@@ -123,7 +136,7 @@ fn spawn_worker(request_path: &Path, result_path: &Path) -> Result<Child, String
         .arg(result_path)
         .stdin(Stdio::piped())
         .stdout(Stdio::null())
-        .stderr(Stdio::null());
+        .stderr(Stdio::piped());
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
@@ -359,6 +372,7 @@ pub fn run_worker(request_path: &Path, result_path: &Path) -> Result<(), String>
             });
         }
     }
+    merge_minor_speakers(&mut turns);
     turns.sort_by_key(|turn| {
         (
             turn.start_ms,
@@ -379,6 +393,55 @@ pub fn run_worker(request_path: &Path, result_path: &Path) -> Result<(), String>
             warnings,
         },
     )
+}
+
+/// Clustering still leaves a long tail of one-off micro "speakers" (a cough,
+/// crosstalk, a short noisy stretch). A cluster with under
+/// `MINOR_SPEAKER_MIN_SECONDS` of speech *and* under `MINOR_SPEAKER_MIN_SHARE`
+/// of its source's total speech is not a participant: its turns are handed to
+/// the nearest-in-time turn of a major speaker. Per source; if no cluster is
+/// major (very short audio) nothing is changed.
+const MINOR_SPEAKER_MIN_SECONDS: f64 = 15.0;
+const MINOR_SPEAKER_MIN_SHARE: f64 = 0.08;
+
+fn merge_minor_speakers(turns: &mut [SpeakerTurn]) {
+    use std::collections::HashMap;
+    let sources: HashSet<String> = turns.iter().map(|t| t.source_id.clone()).collect();
+    for source in sources {
+        let mut seconds: HashMap<u32, f64> = HashMap::new();
+        for t in turns.iter().filter(|t| t.source_id == source) {
+            *seconds.entry(t.speaker).or_default() +=
+                t.end_ms.saturating_sub(t.start_ms) as f64 / 1000.0;
+        }
+        let total: f64 = seconds.values().sum();
+        let is_minor = |speaker: u32| {
+            let s = seconds.get(&speaker).copied().unwrap_or(0.0);
+            s < MINOR_SPEAKER_MIN_SECONDS && s < total * MINOR_SPEAKER_MIN_SHARE
+        };
+        let majors: Vec<(u64, u64, u32)> = turns
+            .iter()
+            .filter(|t| t.source_id == source && !is_minor(t.speaker))
+            .map(|t| (t.start_ms, t.end_ms, t.speaker))
+            .collect();
+        if majors.is_empty() {
+            continue;
+        }
+        for t in turns
+            .iter_mut()
+            .filter(|t| t.source_id == source && is_minor(t.speaker))
+        {
+            let gap = |m: &(u64, u64, u32)| {
+                if m.1 <= t.start_ms {
+                    t.start_ms - m.1
+                } else {
+                    m.0.saturating_sub(t.end_ms)
+                }
+            };
+            if let Some(best) = majors.iter().min_by_key(|m| gap(m)) {
+                t.speaker = best.2;
+            }
+        }
+    }
 }
 
 /// sherpa-onnx returns a sentinel (observed on real audio: -2.0) rather than a
@@ -443,7 +506,10 @@ pub(crate) fn create_diarizer(
         },
         clustering: FastClusteringConfig {
             num_clusters: -1,
-            threshold: 0.5,
+            // 0.5 over-split real meetings (a two-person call produced 60+
+            // clusters); a looser distance threshold merges one voice's
+            // natural variation back together.
+            threshold: 0.75,
             compute_confidence: true,
         },
         ..Default::default()
@@ -491,6 +557,26 @@ mod tests {
             transcription_status: "idle".into(),
             appflowy_status: "idle".into(),
         }
+    }
+
+    #[test]
+    fn minor_clusters_are_merged_into_the_nearest_major_speaker() {
+        let turn = |start_ms, end_ms, speaker| SpeakerTurn {
+            source_id: "a".into(),
+            start_ms,
+            end_ms,
+            speaker,
+            confidence: None,
+        };
+        let mut turns = vec![
+            turn(0, 100_000, 1),
+            turn(100_000, 102_000, 7),
+            turn(102_000, 200_000, 2),
+            turn(250_000, 252_000, 9),
+        ];
+        merge_minor_speakers(&mut turns);
+        let speakers: Vec<u32> = turns.iter().map(|t| t.speaker).collect();
+        assert_eq!(speakers, vec![1, 1, 2, 2]);
     }
 
     #[test]

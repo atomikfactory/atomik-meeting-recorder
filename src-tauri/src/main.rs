@@ -10,6 +10,14 @@ fn main() {
         // browser_registration.rs); never launches the Tauri app itself.
         std::process::exit(meeting_recorder_lib::run_native_messaging_host());
     }
+    if args.first().is_some_and(|arg| arg == "--embedding-worker") {
+        // Spawned by embedding_worker.rs so sherpa-onnx never runs in the app.
+        let code = match args.as_slice() {
+            [_, model] => meeting_recorder_lib::run_embedding_worker(std::path::Path::new(model)),
+            _ => 2,
+        };
+        std::process::exit(code);
+    }
     if args
         .first()
         .is_some_and(|arg| arg == "--diarization-worker")
@@ -20,7 +28,11 @@ fn main() {
                 std::path::Path::new(result),
             )
             .map(|_| 0)
-            .unwrap_or(1),
+            .unwrap_or_else(|error| {
+                // Captured by the parent so the UI can show why it failed.
+                eprintln!("{error}");
+                1
+            }),
             _ => 2,
         };
         std::process::exit(code);

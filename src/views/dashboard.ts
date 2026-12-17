@@ -133,7 +133,7 @@ export function dashboardSectionHtml(): string {
             </div>
             <span>Local recordings</span>
           </div>
-          <section class="transcription-panel"><p class="kicker">PROCESSING</p><h2>Local transcription</h2><p>Queued recordings process locally after capture. Recording can continue while this runs.</p><div id="transcription-jobs"><small>No recordings are queued.</small></div></section>
+          <section class="transcription-panel"><p class="kicker">PROCESSING</p><h2>Local processing</h2><p>Each meeting is processed locally after capture, step by step. Recording can continue while this runs.</p><div id="transcription-jobs"><small>No recordings yet.</small></div></section>
           <input id="history-search" aria-label="Search recent meetings" placeholder="Search recent meetings by title or date" value="${escapeAttr(store.historyQuery)}"/><div id="recent-recordings">${recentRecordings()}</div>
         </section>`;
 }

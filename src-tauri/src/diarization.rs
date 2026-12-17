@@ -8,7 +8,8 @@ use crate::{
     speaker_alignment::align_speakers,
     transcription::{
         atomic_new, checksum, markdown_document_labeled, output_path, processing_guard,
-        read_checkpoint, recording_directory, reject_symlink, validate_transcript,
+        read_checkpoint, recording_directory, recording_in_progress, reject_symlink,
+        set_speaker_work_pending, validate_transcript,
     },
     transcription_engine::hash_model,
     transcription_store::TranscriptionStore,
@@ -137,11 +138,16 @@ impl DiarizationService {
                         };
                         while !c.load(Ordering::Acquire) {
                             let result = s().and_then(|settings| {
-                                if settings.enabled {
+                                if settings.enabled && !recording_in_progress() {
+                                    // Tell lower-priority workers to stand aside while we
+                                    // have work, so they release the shared guard to us.
+                                    set_speaker_work_pending(d.next().ok().flatten().is_some());
                                     let _guard = processing_guard().lock().map_err(|_| "Processing guard failed.".to_string())?;
                                     tick(&r, &settings.extra_library_roots, &d, &t, &recordings, engine.as_ref(), &c, settings.recognize_known_voices, &real_embedding_extractor)
-                                } else { Ok(()) }
+                                } else { set_speaker_work_pending(false); Ok(()) }
                             });
+                            // A persistently failing tick must never keep others waiting.
+                            if result.is_err() { set_speaker_work_pending(false); }
                             set_error(&e, result.err());
                             for _ in 0..10 {
                                 if c.load(Ordering::Acquire) { break; }
@@ -504,6 +510,24 @@ pub(crate) fn read_completed_speaker_labels(
 /// `speaker_names::regenerate_presentation` to rebuild
 /// `transcript-speakers.md` byte-for-byte the same way the diarization
 /// worker itself would, just with a different name overlay.
+/// Rewrites each turn's speaker number from the raw clustering index to the
+/// displayed "Speaker N" label number (labels are renumbered by first
+/// appearance), so playing a clip, remembering a voice and recognition act on
+/// the speaker the user is actually looking at. Clusters that never became a
+/// label move out of the way (1000+). Idempotent: already-renumbered turns map
+/// to themselves.
+pub(crate) fn renumber_turns_to_labels(transcript: &Transcript, output: &mut DiarizationOutput) {
+    let Ok((_, map)) = crate::speaker_alignment::align_with_map(transcript, output) else {
+        return;
+    };
+    for turn in &mut output.turns {
+        turn.speaker = map
+            .get(&(turn.source_id.clone(), turn.speaker))
+            .copied()
+            .unwrap_or(1000 + turn.speaker);
+    }
+}
+
 pub(crate) fn read_completed_checkpoint(
     root: &Path,
     extra_roots: &[PathBuf],
@@ -521,7 +545,9 @@ pub(crate) fn read_completed_checkpoint(
     if job.output_hash.as_deref() != Some(checksum(&bytes).as_str()) {
         return None;
     }
-    validate_checkpoint(&bytes, &job, recording, transcript).ok()
+    let mut checkpoint = validate_checkpoint(&bytes, &job, recording, transcript).ok()?;
+    renumber_turns_to_labels(transcript, &mut checkpoint.output);
+    Some(checkpoint)
 }
 
 /// Builds the real speaker-embedding extractor for the automatic recognition
@@ -536,7 +562,8 @@ fn real_embedding_extractor(
     path: &Path,
     hash: &str,
 ) -> Result<Box<dyn crate::voice_profiles::EmbeddingExtractor>, String> {
-    crate::voice_profiles::SherpaEmbeddingExtractor::create(path, hash)
+    // Runs in a child process: a native exception there must not abort the app.
+    crate::embedding_worker::WorkerEmbeddingExtractor::create(path, hash)
         .map(|e| Box::new(e) as Box<dyn crate::voice_profiles::EmbeddingExtractor>)
 }
 
@@ -665,6 +692,8 @@ fn tick(
             atomic_new(&json, &bytes)?;
             (checkpoint, bytes)
         };
+        let mut checkpoint = checkpoint;
+        renumber_turns_to_labels(&transcript, &mut checkpoint.output);
         // Automatic recognition: a newly completed speaker-identification
         // job is matched against saved voice profiles right away, exactly
         // like the explicit "Re-identify speakers" command, before the

@@ -7,6 +7,7 @@ import { escapeAttr, escapeHtml, setTextIfChanged } from "../util/escape";
 import { levelDb, recordingDuration, recordingSources, sourceSummary } from "../util/format";
 import { refreshDeviceSection } from "../settings/audio";
 import { transcriptionJob, refreshTranscriptionState } from "../settings/transcription";
+import { updateProcessingPanel } from "./processingPanel";
 import { diarizationSummary, refreshDiarizationState } from "../settings/speakers";
 import { summaryJob, summarySummary } from "../settings/summary";
 import { appflowyJob, appflowySummary, openAppFlowyUrl } from "../settings/appflowy";
@@ -209,6 +210,7 @@ export function recentRecordings() {
 }
 
 export function updateRecordingUI() {
+  updateProcessingPanel();
   const active = store.recordingState.active;
   const live = store.recordingState.status === "recording" && Boolean(active);
   const status = document.querySelector<HTMLElement>("#recording-status");
@@ -250,8 +252,20 @@ export function updateRecordingUI() {
     const focused = document.activeElement as HTMLElement | null;
     const action = focused?.dataset.openTranscript ? "data-open-transcript" : focused?.dataset.retryTranscript ? "data-retry-transcript" : focused?.dataset.openFolder ? "data-open-folder" : focused?.dataset.transcribe ? "data-transcribe" : null;
     const focusedRecording = focused?.dataset.openTranscript ?? focused?.dataset.retryTranscript;
+    // A speaker-name field the user is typing in must keep focus and caret
+    // across a background re-render (its text lives in store.speakerNameDrafts).
+    const speakerField = focused instanceof HTMLInputElement && meetings.contains(focused) && focused.dataset.speakerNameInput && focused.dataset.speakerLabel
+      ? { id: focused.dataset.speakerNameInput, label: focused.dataset.speakerLabel, start: focused.selectionStart, end: focused.selectionEnd }
+      : null;
     meetings.innerHTML = nextRecent;
     store.renderedRecentRecordings = nextRecent;
+    if (speakerField) {
+      const field = Array.from(meetings.querySelectorAll<HTMLInputElement>("[data-speaker-name-input]")).find(input => input.dataset.speakerNameInput === speakerField.id && input.dataset.speakerLabel === speakerField.label);
+      if (field && !field.disabled) {
+        field.focus();
+        if (speakerField.start !== null && speakerField.end !== null) try { field.setSelectionRange(speakerField.start, speakerField.end); } catch { /* not a text input */ }
+      }
+    }
     if (action && focusedRecording) Array.from(meetings.querySelectorAll<HTMLButtonElement>(`[${action}]`)).find(button => button.getAttribute(action) === focusedRecording)?.focus();
   }
   document.querySelectorAll<HTMLButtonElement>("[data-open-transcript]").forEach(button => button.onclick = () =>
